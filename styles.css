@@ -32,54 +32,6 @@
 	touch-action: none;
 }
 
-.hub3d-overlay-layer {
-	position: absolute;
-	inset: 0;
-	pointer-events: none;
-	overflow: hidden;
-}
-
-/* Бейдж инспектора на карточке заметки */
-.hub3d-node-inspect-badge {
-	appearance: none;
-	border: none;
-	outline: none;
-	contain: content;
-	position: absolute;
-	top: 0;
-	left: 0;
-	width: 24px;
-	height: 24px;
-	padding: 0;
-	border-radius: var(--radius-xs, 6px);
-	-electron-corner-smoothing: var(--corner-smoothing, 60%);
-	background: var(--background-secondary);
-	color: var(--icon-color, var(--text-muted));
-	box-shadow: 0 0 0 0.5px var(--trans-faint-25, var(--background-modifier-border));
-	font-size: 12px;
-	line-height: 1;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-	pointer-events: auto;
-	transition: background-color var(--anim-super-smooth, 75ms ease-out), color var(--anim-super-smooth, 75ms ease-out);
-}
-
-.hub3d-node-inspect-badge.is-empty {
-	opacity: 0.42;
-}
-
-.hub3d-node-inspect-badge:hover {
-	opacity: 1;
-	background: var(--interactive-hover);
-	color: var(--text-normal);
-}
-
-.hub3d-node-inspect-badge:active {
-	filter: opacity(65%);
-}
-
 /* Верхний навигационный остров (Уровень 3 — стекло) */
 .hub3d-top-island {
 	position: absolute;
@@ -207,6 +159,11 @@
 	justify-content: center;
 	box-shadow: var(--glass-base-l, none), var(--menu-shadow, 0 10px 28px rgba(0, 0, 0, 0.28));
 	transition: transform var(--anim-duration-fast, 150ms) var(--vl-ease-out, cubic-bezier(0.3, 0.75, 0, 1)), background-color var(--anim-duration-fast, 150ms), color var(--anim-duration-fast, 150ms), border-color var(--anim-duration-fast, 150ms);
+}
+
+.hub3d-trash-zone svg.svg-icon {
+	width: 17px;
+	height: 17px;
 }
 
 .hub3d-trash-zone.is-armed {
@@ -462,13 +419,13 @@
 
 .hub3d-insp-top-island {
 	position: absolute;
-	top: calc(14px + var(--safe-area-inset-top, 0px));
-	left: 16px;
+	top: 12px;
+	left: 52px;
 	z-index: 70;
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	max-width: calc(100vw - 32px);
+	max-width: calc(100% - 64px);
 	padding: 4px 10px;
 	border-radius: var(--radius-xl, 20px);
 	-electron-corner-smoothing: var(--corner-smoothing, 60%);
@@ -497,6 +454,23 @@
 	border-left: 1px solid var(--trans-faint-20, var(--background-modifier-border));
 }
 
+.hub3d-insp-tab-input {
+	width: 112px;
+	height: 24px;
+	padding: 0 8px;
+	border: none;
+	outline: none;
+	border-radius: var(--pill-radius, var(--radius-l, 18px));
+	background: var(--background-primary);
+	box-shadow: var(--shadow-input-active, 0 0 0 2px var(--interactive-accent));
+	color: var(--text-normal);
+	font-family: var(--font-interface);
+	font-size: 0.8em;
+	font-weight: var(--font-semi-medium, 500);
+	user-select: text;
+	-webkit-user-select: text;
+}
+
 .hub3d-insp-viewport {
 	position: absolute;
 	inset: 0;
@@ -506,6 +480,17 @@
 
 .hub3d-insp-viewport.is-dragging {
 	cursor: grabbing;
+}
+
+.hub3d-insp-viewport.is-drop-active::after {
+	content: "";
+	position: absolute;
+	inset: 12px;
+	border-radius: var(--radius-xl, 20px);
+	box-shadow: inset 0 0 0 2px var(--interactive-accent);
+	background: color-mix(in oklab, var(--interactive-accent) 8%, transparent);
+	pointer-events: none;
+	z-index: 68;
 }
 
 .hub3d-insp-bottom-dock {
@@ -876,8 +861,76 @@
 	gap: 8px;
 }
 
-.hub3d-insp-img-popover.is-hidden {
+.hub3d-insp-img-popover.is-hidden,
+.hub3d-insp-empty-cta.is-hidden {
 	display: none !important;
+}
+
+.hub3d-insp-empty-cta {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, -50%);
+	z-index: 65;
+	width: min(360px, calc(100% - 32px));
+	padding: 18px 20px;
+	border-radius: var(--radius-xl, 20px);
+	-electron-corner-smoothing: var(--corner-smoothing, 60%);
+	background: var(--modal-small-background, var(--background-primary-alt, var(--background-secondary)));
+	backdrop-filter: var(--blur-m, blur(12px));
+	-webkit-backdrop-filter: var(--blur-m, blur(12px));
+	box-shadow: var(--glass-base-l, none), 0 0 0 0.5px var(--trans-faint-30, var(--background-modifier-border)), var(--menu-shadow, 0 12px 34px rgba(0, 0, 0, 0.28));
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: 8px;
+	pointer-events: none;
+}
+
+.hub3d-insp-empty-title {
+	font-size: 0.94em;
+	font-weight: var(--font-semibold, 600);
+	color: var(--color-base-100, var(--text-normal));
+}
+
+.hub3d-insp-empty-hint {
+	font-size: 0.78em;
+	line-height: 1.4;
+	color: var(--text-muted);
+}
+
+.hub3d-insp-empty-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 6px;
+	margin-top: 6px;
+	pointer-events: auto;
+}
+
+.hub3d-insp-img-actions {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 6px;
+}
+
+.hub3d-insp-act-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	padding: 0 10px;
+	font-size: 0.78em;
+}
+
+.hub3d-insp-img-actions .hub3d-insp-act-btn {
+	background: var(--background-primary);
+	box-shadow: var(--shadow-input, 0 0 0 0.5px var(--trans-faint-25, var(--background-modifier-border)));
+}
+
+.hub3d-insp-img-actions .hub3d-insp-act-btn:hover {
+	background: var(--interactive-hover);
 }
 
 .hub3d-insp-img-list {
@@ -1115,92 +1168,4 @@
 .hub3d-search-act-btn svg.svg-icon {
 	width: 14px;
 	height: 14px;
-}
-
-/* ========================================================= */
-/* АДАПТАЦИЯ ПОД IPADOS / TOUCH                              */
-/* ========================================================= */
-
-body.is-mobile .hub3d-root button.hub3d-crumb-btn,
-body.is-tablet .hub3d-root button.hub3d-crumb-btn {
-	height: 36px;
-	padding: 0 12px;
-}
-
-body.is-mobile .hub3d-root button.hub3d-crumb-icon-btn,
-body.is-tablet .hub3d-root button.hub3d-crumb-icon-btn {
-	width: 36px;
-	height: 36px;
-	padding: 0;
-}
-
-body.is-mobile .hub3d-root button.hub3d-crumb-icon-btn svg.svg-icon,
-body.is-tablet .hub3d-root button.hub3d-crumb-icon-btn svg.svg-icon {
-	width: 16px;
-	height: 16px;
-}
-
-body.is-mobile .hub3d-note-style-popover,
-body.is-tablet .hub3d-note-style-popover {
-	width: min(304px, calc(100vw - 24px));
-	padding: 14px;
-	gap: 12px;
-}
-
-body.is-mobile .hub3d-style-rename-input,
-body.is-tablet .hub3d-style-rename-input {
-	height: 38px;
-}
-
-body.is-mobile .hub3d-style-rename-btn,
-body.is-tablet .hub3d-style-rename-btn,
-body.is-mobile .hub3d-style-reset-btn,
-body.is-tablet .hub3d-style-reset-btn {
-	width: 38px;
-	height: 38px;
-}
-
-body.is-mobile .hub3d-style-icon-btn,
-body.is-tablet .hub3d-style-icon-btn {
-	height: 38px;
-	font-size: 18px;
-}
-
-body.is-mobile .hub3d-dock-btn,
-body.is-tablet .hub3d-dock-btn {
-	height: 38px;
-	padding: 0 16px;
-}
-
-body.is-mobile .hub3d-insp-tool-btn,
-body.is-tablet .hub3d-insp-tool-btn {
-	width: 38px;
-	height: 38px;
-	padding: 0;
-}
-
-body.is-mobile .hub3d-insp-sel-btn,
-body.is-tablet .hub3d-insp-sel-btn {
-	width: 36px;
-	height: 36px;
-}
-
-body.is-mobile .hub3d-pop-input,
-body.is-tablet .hub3d-pop-input,
-body.is-mobile .hub3d-modal-input,
-body.is-tablet .hub3d-modal-input {
-	height: 40px;
-}
-
-body.is-mobile .hub3d-pop-chip,
-body.is-tablet .hub3d-pop-chip {
-	height: 34px;
-	padding: 0 12px;
-}
-
-body.is-mobile .hub3d-node-inspect-badge,
-body.is-tablet .hub3d-node-inspect-badge {
-	width: 30px;
-	height: 30px;
-	font-size: 14px;
 }

@@ -480,7 +480,12 @@ private async writeScenes(scenesMap: ScenesByKey): Promise<void> {
 		const payload: Record<string, unknown> = {};
 		if (!singleEmptyDefaultBoard) {
 			for (const [key, scene] of scenesMap.entries()) {
-				if (scene.deleted || key.startsWith("__board_") || scene.elements.some((el) => !el.isDeleted)) {
+				if (
+					scene.deleted ||
+					key.startsWith("__board_") ||
+					Boolean(scene.title?.trim()) ||
+					scene.elements.some((el) => !el.isDeleted)
+				) {
 					payload[key] = this.serializeScene(scene);
 				}
 			}

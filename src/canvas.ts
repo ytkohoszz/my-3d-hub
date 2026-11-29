@@ -5,8 +5,7 @@ export interface NavLevel {
 	topicPath: string;
 }
 
-const LONG_PRESS_DELAY_MS = 480;
-const LONG_PRESS_MOVE_TOLERANCE = 9;
+const CLICK_MAX_DURATION_MS = 450;
 
 export interface BubbleNode {
 	id: string;
@@ -47,7 +46,6 @@ export interface DropTargetInfo {
 
 export interface CanvasCallbacks {
 	onNavigate: (level: NavLevel) => void;
-	onOpenNote: (note: Note3D, newTab: boolean) => void;
 	onInspectNote: (note: Note3D) => void;
 	onSavePosition: (id: string, x: number, y: number) => void;
 	onToggleLink: (fromId: string, toId: string) => void;
@@ -66,7 +64,6 @@ export class BubbleCanvasEngine {
 	private host: HTMLElement;
 	private canvas: HTMLCanvasElement;
 	private ctx: CanvasRenderingContext2D;
-	private overlayLayer: HTMLElement;
 	private callbacks: CanvasCallbacks;
 
 	private nodes: BubbleNode[] = [];
@@ -87,8 +84,8 @@ private clusterNames: Record<string, string> = {};
 	private targetCamZoom = 1;
 
 	// Взаимодействие
-	private pointers = new Map<number, { x: number; y: number }>();
 	private activePointerId: number | null = null;
+	private lastPointerPos = { x: 0, y: 0 };
 	private dragMode: "none" | "pan" | "bubble" | "link" | "cluster" = "none";
 	private draggedNode: BubbleNode | null = null;
 	private draggedCluster: ClusterGroup | null = null;
@@ -106,9 +103,6 @@ private clusterNames: Record<string, string> = {};
 private pointerDownPos = { x: 0, y: 0 };
 	private pointerDownTime = 0;
 	private dragOffset = { x: 0, y: 0 };
-	private lastPinchDist = 0;
-	private longPressTimer: number | null = null;
-	private longPressTriggered = false;
 private trashZoneEl: HTMLElement | null = null;
 	private outsideZoneEl: HTMLElement | null = null;
 	private topIslandEl: HTMLElement | null = null;
@@ -138,8 +132,6 @@ private dpr = 1;
 	};
 private resizeObserver: ResizeObserver;
 
-	private actionBadges = new Map<string, HTMLElement>();
-	private lastBadgeTransforms = new Map<string, string>();
 	private bubbleTextCache = new Map<string, { fontSize: number; lines: string[]; lineHeight: number }>();
 	private cardLayoutCache = new Map<string, { lines: string[]; h: number }>();
 	private gridPattern: CanvasPattern | null = null;
@@ -157,10 +149,6 @@ private paused = false;
 		const context = this.canvas.getContext("2d");
 		if (!context) throw new Error("Не удалось инициализировать 2D-контекст");
 		this.ctx = context;
-
-		this.overlayLayer = document.createElement("div");
-		this.overlayLayer.className = "hub3d-overlay-layer";
-		this.host.appendChild(this.overlayLayer);
 
 		this.resizeObserver = new ResizeObserver(() => this.handleResize());
 		this.resizeObserver.observe(this.host);
@@ -188,15 +176,7 @@ private paused = false;
 		this.scheduleRender();
 	}
 
-	private clearLongPress(): void {
-		if (this.longPressTimer !== null) {
-			window.clearTimeout(this.longPressTimer);
-			this.longPressTimer = null;
-		}
-	}
-
 	public destroy(): void {
-		this.clearLongPress();
 		if (this.highlightTimer !== null) {
 			window.clearTimeout(this.highlightTimer);
 			this.highlightTimer = null;
@@ -206,7 +186,6 @@ private paused = false;
 			this.rafId = null;
 		}
 		this.resizeObserver.disconnect();
-		this.overlayLayer.remove();
 		this.canvas.remove();
 	}
 
@@ -491,7 +470,7 @@ nextNodes.push(this.createNode({
 					kind: "topic",
 					label: topicName,
 					subLabel: `${tNotes.length} зам.`,
-					detailLine: subList.length ? `📁 ${subList.join(", ")}` : "",
+					detailLine: subList.join(", "),
 					count: tNotes.length,
 					color: getTopicAccentColor(progColor, topicName),
 					radius,
@@ -626,7 +605,6 @@ directList.forEach((note, idx) => {
 		this.nodes = nextNodes;
 		this.resolveAllOverlaps();
 		this.recomputeClusters();
-		this.rebuildActionBadges();
 		this.scheduleRender();
 	}
 
@@ -682,7 +660,7 @@ private getInitialPos(id: string, index: number, total: number, ringRadius: numb
 			let hh = this.noteHalfHeights.get(node.id);
 			if (hh === undefined) {
 				this.ctx.font = `500 13.5px ${this.uiFontFamily}`;
-				const maxTextW = 248 - 84;
+				const maxTextW = 248 - 66;
 				const lines = this.wrapLines(this.ctx, node.label, maxTextW);
 				const h = Math.max(52, lines.length * 17 + 20);
 				hh = h / 2;
@@ -834,33 +812,6 @@ const prev = prevByKey.get(key);
 		this.clusters = nextClusters;
 	}
 
-private rebuildActionBadges(): void {
-		this.overlayLayer.empty();
-		this.actionBadges.clear();
-		this.lastBadgeTransforms.clear();
-
-		for (const node of this.nodes) {
-			if (node.kind === "note" && node.note) {
-				const noteRef = node.note;
-				const hasContent = noteRef.hasImages || noteRef.hasSchema;
-				const btn = document.createElement("button");
-				btn.type = "button";
-				btn.className = "hub3d-node-inspect-badge" + (hasContent ? "" : " is-empty");
-				btn.textContent = "☊";
-				btn.title = hasContent ? "Открыть схему нод в инспекторе" : "Открыть свободную схему в инспекторе";
-				btn.addEventListener("pointerdown", (e) => e.stopPropagation());
-				btn.addEventListener("click", (e) => {
-					e.stopPropagation();
-					this.callbacks.onInspectNote(noteRef);
-				});
-				this.overlayLayer.appendChild(btn);
-				this.actionBadges.set(node.id, btn);
-			}
-		}
-
-		this.syncOverlayBadges();
-	}
-
 private handleResize(): void {
 		const rect = this.host.getBoundingClientRect();
 		this.width = Math.max(1, rect.width);
@@ -1002,24 +953,9 @@ private getLinkPoints(a: BubbleNode, b: BubbleNode, _seed: number): Array<{ x: n
 			const rect = this.canvas.getBoundingClientRect();
 			const sx = e.clientX - rect.left;
 			const sy = e.clientY - rect.top;
-			this.pointers.set(e.pointerId, { x: sx, y: sy });
 
-			if (this.pointers.size === 2) {
-				this.clearLongPress();
-				const pts = Array.from(this.pointers.values());
-				const p0 = pts[0];
-				const p1 = pts[1];
-				if (p0 && p1) {
-					this.lastPinchDist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-				}
-				this.dragMode = "none";
-				this.draggedNode = null;
-				return;
-			}
-
-			this.clearLongPress();
-			this.longPressTriggered = false;
 			this.activePointerId = e.pointerId;
+			this.lastPointerPos = { x: sx, y: sy };
 			this.pointerDownPos = { x: sx, y: sy };
 			this.pointerDownTime = performance.now();
 
@@ -1048,7 +984,7 @@ private getLinkPoints(a: BubbleNode, b: BubbleNode, _seed: number): Array<{ x: n
 				return;
 			}
 
-			if (e.button !== 0 && e.pointerType === "mouse") return;
+			if (e.button !== 0) return;
 
 			// 2. Проверка клика по заголовку смыслового блока (кластера)
 			const hitCluster = this.hitTestClusterHeader(world.x, world.y);
@@ -1065,25 +1001,6 @@ private getLinkPoints(a: BubbleNode, b: BubbleNode, _seed: number): Array<{ x: n
 				this.dragMode = "bubble";
 				this.draggedNode = hit;
 				this.dragOffset = { x: world.x - hit.x, y: world.y - hit.y };
-
-				if ((e.pointerType === "touch" || e.pointerType === "pen") && hit.kind === "note" && hit.note) {
-					const targetNote = hit.note;
-					const pressX = e.clientX;
-					const pressY = e.clientY;
-					this.longPressTimer = window.setTimeout(() => {
-						this.longPressTimer = null;
-						this.longPressTriggered = true;
-						this.dragMode = "none";
-						this.draggedNode = null;
-						this.hoveredNode = null;
-						this.isOverTrash = false;
-						this.activeDropTarget = null;
-						this.dropHoverBubble = null;
-						this.callbacks.onDragStateChange(null, false, null);
-						this.callbacks.onStyleNote(targetNote, pressX, pressY);
-						this.scheduleRender();
-					}, LONG_PRESS_DELAY_MS);
-				}
 				this.scheduleRender();
 				return;
 			}
@@ -1107,122 +1024,93 @@ private getLinkPoints(a: BubbleNode, b: BubbleNode, _seed: number): Array<{ x: n
 			const rect = this.canvas.getBoundingClientRect();
 			const sx = e.clientX - rect.left;
 			const sy = e.clientY - rect.top;
+			const world = this.screenToWorld(sx, sy);
 			let needsRender = false;
 
-			if (this.pointers.has(e.pointerId)) {
-				const prev = this.pointers.get(e.pointerId)!;
-				this.pointers.set(e.pointerId, { x: sx, y: sy });
+			if (e.pointerId === this.activePointerId) {
+				const prev = this.lastPointerPos;
+				this.lastPointerPos = { x: sx, y: sy };
 
-				if (this.pointers.size === 2) {
-					const pts = Array.from(this.pointers.values());
-					const p0 = pts[0];
-					const p1 = pts[1];
-					if (p0 && p1) {
-						const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-						if (this.lastPinchDist > 0 && dist > 0) {
-							const factor = dist / this.lastPinchDist;
-							this.targetCamZoom = Math.min(2.6, Math.max(0.4, this.targetCamZoom * factor));
-							this.scheduleRender();
-						}
-						this.lastPinchDist = dist;
-					}
-					return;
-				}
+				if (this.dragMode === "pan") {
+					const dx = (sx - prev.x) / this.camZoom;
+					const dy = (sy - prev.y) / this.camZoom;
+					this.camX -= dx;
+					this.camY -= dy;
+					this.targetCamX = this.camX;
+					this.targetCamY = this.camY;
+					needsRender = true;
+				} else if (this.dragMode === "bubble" && this.draggedNode) {
+					this.draggedNode.x = world.x - this.dragOffset.x;
+					this.draggedNode.y = world.y - this.dragOffset.y;
+					this.draggedNode.anchorX = this.draggedNode.x;
+					this.draggedNode.anchorY = this.draggedNode.y;
+					this.draggedNode.vx = 0;
+					this.draggedNode.vy = 0;
 
-				if (e.pointerId === this.activePointerId) {
-					const world = this.screenToWorld(sx, sy);
+					const canTrash =
+						this.draggedNode.kind === "topic" ||
+						this.draggedNode.kind === "folder" ||
+						this.draggedNode.kind === "note";
+					const overTrash = canTrash && this.isPointInsideElement(this.trashZoneEl, e.clientX, e.clientY, 12);
+					this.isOverTrash = overTrash;
 
-					if (this.dragMode === "pan") {
-						const dx = (sx - prev.x) / this.camZoom;
-						const dy = (sy - prev.y) / this.camZoom;
-						this.camX -= dx;
-						this.camY -= dy;
-						this.targetCamX = this.camX;
-						this.targetCamY = this.camY;
-						needsRender = true;
-					} else if (this.dragMode === "bubble" && this.draggedNode) {
-						if (this.longPressTimer !== null) {
-							const moved = Math.hypot(sx - this.pointerDownPos.x, sy - this.pointerDownPos.y);
-							if (moved < LONG_PRESS_MOVE_TOLERANCE) {
-								return;
-							}
-							this.clearLongPress();
-						}
-						this.draggedNode.x = world.x - this.dragOffset.x;
-						this.draggedNode.y = world.y - this.dragOffset.y;
-						this.draggedNode.anchorX = this.draggedNode.x;
-						this.draggedNode.anchorY = this.draggedNode.y;
-						this.draggedNode.vx = 0;
-						this.draggedNode.vy = 0;
-
-						const canTrash =
-							this.draggedNode.kind === "topic" ||
-							this.draggedNode.kind === "folder" ||
-							this.draggedNode.kind === "note";
-						const overTrash = canTrash && this.isPointInsideElement(this.trashZoneEl, e.clientX, e.clientY, 12);
-						this.isOverTrash = overTrash;
-
-						if (!overTrash && this.draggedNode.kind === "note") {
-							const resolved = this.resolveNoteDropTarget(
-								e.clientX,
-								e.clientY,
-								world.x,
-								world.y,
-								this.draggedNode
-							);
-							this.activeDropTarget = resolved.target;
-							this.dropHoverBubble = resolved.bubble;
-						} else {
-							this.activeDropTarget = null;
-							this.dropHoverBubble = null;
-						}
-
-						this.callbacks.onDragStateChange(
-							canTrash ? this.draggedNode : null,
-							overTrash,
-							this.activeDropTarget
+					if (!overTrash && this.draggedNode.kind === "note") {
+						const resolved = this.resolveNoteDropTarget(
+							e.clientX,
+							e.clientY,
+							world.x,
+							world.y,
+							this.draggedNode
 						);
-						needsRender = true;
-					} else if (this.dragMode === "cluster" && this.draggedCluster) {
-						const dx = world.x - this.dragOffset.x;
-						const dy = world.y - this.dragOffset.y;
-						this.dragOffset = { x: world.x, y: world.y };
-						for (const member of this.draggedCluster.nodes) {
-							member.x += dx;
-							member.y += dy;
-							member.anchorX += dx;
-							member.anchorY += dy;
-							member.vx = 0;
-							member.vy = 0;
-						}
-						needsRender = true;
-					} else if (this.dragMode === "link") {
-						this.linkPointerWorld = { x: world.x, y: world.y };
-						needsRender = true;
+						this.activeDropTarget = resolved.target;
+						this.dropHoverBubble = resolved.bubble;
+					} else {
+						this.activeDropTarget = null;
+						this.dropHoverBubble = null;
 					}
+
+					this.callbacks.onDragStateChange(
+						canTrash ? this.draggedNode : null,
+						overTrash,
+						this.activeDropTarget
+					);
+					needsRender = true;
+				} else if (this.dragMode === "cluster" && this.draggedCluster) {
+					const dx = world.x - this.dragOffset.x;
+					const dy = world.y - this.dragOffset.y;
+					this.dragOffset = { x: world.x, y: world.y };
+					for (const member of this.draggedCluster.nodes) {
+						member.x += dx;
+						member.y += dy;
+						member.anchorX += dx;
+						member.anchorY += dy;
+						member.vx = 0;
+						member.vy = 0;
+					}
+					needsRender = true;
+				} else if (this.dragMode === "link") {
+					this.linkPointerWorld = { x: world.x, y: world.y };
+					needsRender = true;
 				}
 			}
 
-			if (e.pointerType !== "touch") {
-				const world = this.screenToWorld(sx, sy);
-				const nextHover = this.hitTest(world.x, world.y);
-				const nextHoverLink = nextHover ? -1 : this.hitTestLink(world.x, world.y);
-				if (nextHover !== this.hoveredNode || nextHoverLink !== this.hoveredLinkIndex) {
-					this.hoveredNode = nextHover;
-					this.hoveredLinkIndex = nextHoverLink;
-					needsRender = true;
-				}
-				const hitHeader = this.hitTestClusterHeader(world.x, world.y);
+			const nextHover = this.hitTest(world.x, world.y);
+			const nextHoverLink = nextHover ? -1 : this.hitTestLink(world.x, world.y);
+			if (nextHover !== this.hoveredNode || nextHoverLink !== this.hoveredLinkIndex) {
+				this.hoveredNode = nextHover;
+				this.hoveredLinkIndex = nextHoverLink;
+				needsRender = true;
+			}
+			const hitHeader = this.hitTestClusterHeader(world.x, world.y);
 
-				if (this.dragMode === "link") {
-					this.canvas.style.cursor = "crosshair";
-				} else if (this.dragMode !== "none") {
-					this.canvas.style.cursor = "grabbing";
-				} else if (this.hoveredNode || hitHeader || this.hoveredLinkIndex !== -1) {
-					this.canvas.style.cursor = "pointer";
-				} else {
-					this.canvas.style.cursor = "grab";
-				}
+			if (this.dragMode === "link") {
+				this.canvas.style.cursor = "crosshair";
+			} else if (this.dragMode !== "none") {
+				this.canvas.style.cursor = "grabbing";
+			} else if (this.hoveredNode || hitHeader || this.hoveredLinkIndex !== -1) {
+				this.canvas.style.cursor = "pointer";
+			} else {
+				this.canvas.style.cursor = "grab";
 			}
 
 			if (needsRender) this.scheduleRender();
@@ -1237,22 +1125,7 @@ private getLinkPoints(a: BubbleNode, b: BubbleNode, _seed: number): Array<{ x: n
 		});
 
 		const endPointer = (e: PointerEvent) => {
-			this.pointers.delete(e.pointerId);
-			if (this.pointers.size < 2) this.lastPinchDist = 0;
-
 			if (e.pointerId !== this.activePointerId) return;
-
-			this.clearLongPress();
-			if (this.longPressTriggered) {
-				this.longPressTriggered = false;
-				this.activePointerId = null;
-				this.dragMode = "none";
-				this.draggedNode = null;
-				this.draggedCluster = null;
-				this.linkSourceNode = null;
-				this.scheduleRender();
-				return;
-			}
 
 			const rect = this.canvas.getBoundingClientRect();
 			const sx = e.clientX - rect.left;
@@ -1298,13 +1171,13 @@ private getLinkPoints(a: BubbleNode, b: BubbleNode, _seed: number): Array<{ x: n
 					this.callbacks.onDropToTrash(droppedNode);
 				} else if (dropTarget && droppedNode.kind === "note" && droppedNode.note && movedDist >= 7) {
 					this.callbacks.onMoveNoteToTopic(droppedNode.note, dropTarget.topicPath);
-				} else if (movedDist < 7 && elapsed < LONG_PRESS_DELAY_MS) {
+				} else if (movedDist < 7 && elapsed < CLICK_MAX_DURATION_MS) {
 					if (droppedNode.kind === "program") {
 						this.callbacks.onNavigate({ program: droppedNode.targetValue, topicPath: "" });
 					} else if (droppedNode.kind === "topic" || droppedNode.kind === "folder") {
 						this.callbacks.onNavigate({ program: null, topicPath: droppedNode.targetValue });
 					} else if (droppedNode.kind === "note" && droppedNode.note) {
-						this.callbacks.onOpenNote(droppedNode.note, e.ctrlKey || e.metaKey);
+						this.callbacks.onInspectNote(droppedNode.note);
 					}
 				} else if (movedDist >= 7) {
 					this.snapNodeToSafeZone(droppedNode);
@@ -1419,7 +1292,6 @@ private getLinkPoints(a: BubbleNode, b: BubbleNode, _seed: number): Array<{ x: n
 		}
 
 		ctx.restore();
-		this.syncOverlayBadges();
 	}
 
 private drawGrid(ctx: CanvasRenderingContext2D): void {
@@ -1847,10 +1719,10 @@ private drawNoteCard(ctx: CanvasRenderingContext2D, node: BubbleNode): void {
 		const style = node.note ? this.noteStyles[node.note.path] : undefined;
 		const w = 248;
 		const lineHeight = 17;
-		const maxTextW = w - 84;
+		const maxTextW = w - 66;
 
 		ctx.save();
-		ctx.font = `600 13.5px ${this.uiFontFamily}`;
+		ctx.font = `500 13.5px ${this.uiFontFamily}`;
 		let cardLayout = this.cardLayoutCache.get(node.id);
 		if (!cardLayout) {
 			const lines = this.wrapLines(ctx, node.label, maxTextW);
@@ -1934,20 +1806,6 @@ private drawNoteCard(ctx: CanvasRenderingContext2D, node: BubbleNode): void {
 			ctx.fillText(line, x + 52, startY + idx * lineHeight);
 		});
 		ctx.restore();
-	}
-
-private syncOverlayBadges(): void {
-		const scaleStr = this.camZoom.toFixed(2);
-		for (const node of this.nodes) {
-			const badge = this.actionBadges.get(node.id);
-			if (!badge) continue;
-			const screen = this.worldToScreen(node.x + 104, node.y);
-			const nextTransform = `translate3d(${Math.round(screen.x - 11)}px, ${Math.round(screen.y - 11)}px, 0) scale(${scaleStr})`;
-			if (this.lastBadgeTransforms.get(node.id) !== nextTransform) {
-				badge.style.transform = nextTransform;
-				this.lastBadgeTransforms.set(node.id, nextTransform);
-			}
-		}
 	}
 
 	private clipText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {

@@ -1,4 +1,4 @@
-import { App, Notice, TFile, setIcon } from "obsidian";
+import { App, FuzzySuggestModal, Notice, TFile, TFolder, normalizePath, setIcon } from "obsidian";
 import { getProgramColor, getTopicAccentColor, mapTopic, topicParts } from "../types";
 import {
 	ROTATE_HANDLE_OFFSET_PX,
@@ -94,6 +94,33 @@ function isTextContainer(el: SceneElement): boolean {
 	return el.type === "rectangle" || el.type === "diamond" || el.type === "ellipse";
 }
 
+const SCHEMA_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
+
+class VaultImagePickerModal extends FuzzySuggestModal<TFile> {
+	private onChoose: (file: TFile) => void;
+
+	constructor(app: App, onChoose: (file: TFile) => void) {
+		super(app);
+		this.onChoose = onChoose;
+		this.setPlaceholder("Выбери картинку из хранилища…");
+	}
+
+	public getItems(): TFile[] {
+		return this.app.vault
+			.getFiles()
+			.filter((f) => SCHEMA_IMAGE_EXTS.has(f.extension.toLowerCase()))
+			.sort((a, b) => b.stat.mtime - a.stat.mtime);
+	}
+
+	public getItemText(item: TFile): string {
+		return item.path;
+	}
+
+	public onChooseItem(item: TFile): void {
+		this.onChoose(item);
+	}
+}
+
 interface SlideItem {
 	key: string;
 	label: string;
@@ -116,6 +143,7 @@ protected rootEl!: HTMLElement;
 	private topIslandEl!: HTMLElement;
 	private dockEl!: HTMLElement;
 	private imgPopoverEl!: HTMLDivElement;
+	private emptyCtaEl!: HTMLDivElement;
 	private imgPickBtn!: HTMLButtonElement;
 	private magnetBtn!: HTMLButtonElement;
 	private undoBtn!: HTMLButtonElement;
@@ -197,6 +225,8 @@ public open(): void {
 		this.ctx = context;
 
 		this.textEditor = new CanvasTextEditor(this.viewportEl);
+		this.emptyCtaEl = this.rootEl.createDiv({ cls: "hub3d-insp-empty-cta is-hidden" });
+		this.renderEmptyCta();
 		this.imgPopoverEl = this.rootEl.createDiv({ cls: "hub3d-insp-img-popover is-hidden" });
 
 		this.renderBottomDock();
@@ -241,6 +271,7 @@ protected initSubPanels(): void {
 	protected onSelectionOrSceneUpdated(): void {
 		this.updateHistoryButtons();
 		this.propsCtrl?.refresh();
+		this.updateEmptyCta();
 	}
 
 public destroy(): void {
@@ -325,12 +356,18 @@ private rebuildSlides(): void {
 				cls: "hub3d-crumb-btn" + (idx === this.activeIndex ? " is-current" : ""),
 				text: slide.label
 			});
-			btn.title = slide.kind === "board" ? `Свободная схема ${idx + 1}` : `Схема ${idx + 1}: ${slide.key}`;
+			const baseTitle = slide.kind === "board" ? `Свободная схема ${idx + 1}` : `Схема ${idx + 1}: ${slide.key}`;
+			btn.title = `${baseTitle} (двойной клик — переименовать)`;
 			btn.addEventListener("click", () => {
 				if (this.activeIndex === idx) return;
 				this.activeIndex = idx;
 				this.renderTopIsland();
 				void this.loadActiveSlide();
+			});
+			btn.addEventListener("dblclick", (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				this.startSlideRename(slide, btn);
 			});
 		});
 
@@ -347,6 +384,46 @@ private rebuildSlides(): void {
 		const fitBtn = top.createEl("button", { cls: "hub3d-crumb-btn", text: "⌖" });
 		fitBtn.title = "Вписать схему в экран";
 		fitBtn.addEventListener("click", () => this.fitToScreen());
+	}
+
+	private startSlideRename(slide: SlideItem, btn: HTMLButtonElement): void {
+		const input = this.doc.createElement("input");
+		input.type = "text";
+		input.className = "hub3d-insp-tab-input";
+		input.value = this.scenes.get(slide.key)?.title ?? slide.label;
+		btn.replaceWith(input);
+
+		let finished = false;
+		const finish = (commit: boolean) => {
+			if (finished) return;
+			finished = true;
+			if (commit) {
+				const nextTitle = input.value.trim();
+				let sc = this.scenes.get(slide.key);
+				if (!sc) {
+					sc = createEmptyScene(this.accentColor);
+					this.scenes.set(slide.key, sc);
+				}
+				sc.title = nextTitle || undefined;
+				this.rebuildSlides();
+				this.store.scheduleSave(this.scenes);
+			}
+			this.renderTopIsland();
+		};
+
+		input.addEventListener("keydown", (e) => {
+			e.stopPropagation();
+			if (e.key === "Enter") {
+				e.preventDefault();
+				finish(true);
+			} else if (e.key === "Escape") {
+				e.preventDefault();
+				finish(false);
+			}
+		});
+		input.addEventListener("blur", () => finish(true));
+		input.focus();
+		input.select();
 	}
 
 	private createNewBoard(): void {
@@ -449,14 +526,81 @@ private rebuildSlides(): void {
 		this.imgPopoverEl.removeClass("is-hidden");
 	}
 
+	private renderEmptyCta(): void {
+		this.emptyCtaEl.empty();
+		this.emptyCtaEl.createDiv({ cls: "hub3d-insp-empty-title", text: "Пустой холст" });
+		this.emptyCtaEl.createDiv({
+			cls: "hub3d-insp-empty-hint",
+			text: "Вставь скриншот через Ctrl+V, перетащи файл сюда или выбери ниже"
+		});
+
+		const actions = this.emptyCtaEl.createDiv({ cls: "hub3d-insp-empty-actions" });
+
+		const pasteBtn = actions.createEl("button", { type: "button", cls: "hub3d-dock-btn is-primary hub3d-insp-act-btn" });
+		setIcon(pasteBtn.createSpan({ cls: "hub3d-style-btn-icon" }), "clipboard-paste");
+		pasteBtn.createSpan({ text: "Из буфера" });
+		pasteBtn.addEventListener("click", () => void this.pasteImageFromClipboard());
+
+		const diskBtn = actions.createEl("button", { type: "button", cls: "hub3d-dock-btn hub3d-insp-act-btn" });
+		setIcon(diskBtn.createSpan({ cls: "hub3d-style-btn-icon" }), "upload");
+		diskBtn.createSpan({ text: "С диска" });
+		diskBtn.addEventListener("click", () => this.pickDiskImageFiles());
+
+		const vaultBtn = actions.createEl("button", { type: "button", cls: "hub3d-dock-btn hub3d-insp-act-btn" });
+		setIcon(vaultBtn.createSpan({ cls: "hub3d-style-btn-icon" }), "image");
+		vaultBtn.createSpan({ text: "Из хранилища" });
+		vaultBtn.addEventListener("click", () => this.openVaultImagePicker());
+	}
+
+	private updateEmptyCta(): void {
+		if (!this.emptyCtaEl) return;
+		const slide = this.slides[this.activeIndex];
+		const hasElements = Boolean(this.scene?.elements.some((el) => !el.isDeleted));
+		const show =
+			slide?.kind === "board" &&
+			!hasElements &&
+			this.editingElementId === null &&
+			this.interaction === null;
+		this.emptyCtaEl.toggleClass("is-hidden", !show);
+	}
+
 	private renderImagePopover(): void {
 		this.imgPopoverEl.empty();
 		this.imgPopoverEl.createDiv({ cls: "hub3d-pop-header", text: "Добавить картинку на схему" });
 
+		const quickRow = this.imgPopoverEl.createDiv({ cls: "hub3d-insp-img-actions" });
+
+		const pasteBtn = quickRow.createEl("button", { type: "button", cls: "hub3d-dock-btn hub3d-insp-act-btn" });
+		setIcon(pasteBtn.createSpan({ cls: "hub3d-style-btn-icon" }), "clipboard-paste");
+		pasteBtn.createSpan({ text: "Буфер" });
+		pasteBtn.title = "Вставить из буфера обмена (Ctrl+V)";
+		pasteBtn.addEventListener("click", () => {
+			this.toggleImagePopover(false);
+			void this.pasteImageFromClipboard();
+		});
+
+		const diskBtn = quickRow.createEl("button", { type: "button", cls: "hub3d-dock-btn hub3d-insp-act-btn" });
+		setIcon(diskBtn.createSpan({ cls: "hub3d-style-btn-icon" }), "upload");
+		diskBtn.createSpan({ text: "С диска" });
+		diskBtn.title = "Выбрать файл(ы) на компьютере";
+		diskBtn.addEventListener("click", () => {
+			this.toggleImagePopover(false);
+			this.pickDiskImageFiles();
+		});
+
+		const vaultBtn = quickRow.createEl("button", { type: "button", cls: "hub3d-dock-btn hub3d-insp-act-btn" });
+		setIcon(vaultBtn.createSpan({ cls: "hub3d-style-btn-icon" }), "image");
+		vaultBtn.createSpan({ text: "Хранилище" });
+		vaultBtn.title = "Выбрать картинку из хранилища Obsidian";
+		vaultBtn.addEventListener("click", () => {
+			this.toggleImagePopover(false);
+			this.openVaultImagePicker();
+		});
+
 		if (this.images.length > 0) {
 			const list = this.imgPopoverEl.createDiv({ cls: "hub3d-insp-img-list" });
 			for (const item of this.images) {
-				const row = list.createEl("button", { cls: "hub3d-insp-img-row" });
+				const row = list.createEl("button", { type: "button", cls: "hub3d-insp-img-row" });
 				const thumb = row.createEl("img", { cls: "hub3d-insp-img-thumb" });
 				thumb.src = item.resourcePath;
 				row.createSpan({ cls: "hub3d-insp-img-name", text: item.name });
@@ -465,19 +609,123 @@ private rebuildSlides(): void {
 					void this.addImageElementToScene(item.path, item.resourcePath);
 				});
 			}
-			this.imgPopoverEl.createDiv({
-				cls: "hub3d-pop-sub",
-				text: "Также можно вставить скриншот из буфера через Ctrl+V"
-			});
-		} else {
-			this.imgPopoverEl.createDiv({
-				cls: "hub3d-pop-sub",
-				text: "В заметке нет встроенных картинок. Вставь скриншот из буфера через Ctrl+V"
-			});
+		}
+
+		this.imgPopoverEl.createDiv({
+			cls: "hub3d-pop-sub",
+			text: "Также работают Ctrl+V и перетаскивание файлов на холст"
+		});
+	}
+
+	private openVaultImagePicker(): void {
+		new VaultImagePickerModal(this.app, (file) => {
+			const resUrl = this.app.vault.adapter.getResourcePath(file.path);
+			void this.addImageElementToScene(file.path, resUrl);
+		}).open();
+	}
+
+	private pickDiskImageFiles(): void {
+		const input = this.doc.createElement("input");
+		input.type = "file";
+		input.accept = "image/*";
+		input.multiple = true;
+		input.addEventListener("change", () => {
+			const files = Array.from(input.files ?? []);
+			if (files.length > 0) void this.importImageBlobs(files);
+		});
+		input.click();
+	}
+
+	private async pasteImageFromClipboard(): Promise<void> {
+		try {
+			if (!navigator.clipboard?.read) {
+				new Notice("Нажми Ctrl+V, чтобы вставить скриншот из буфера");
+				return;
+			}
+			const items = await navigator.clipboard.read();
+			for (const item of items) {
+				const imgType = item.types.find((t) => t.startsWith("image/"));
+				if (imgType) {
+					const blob = await item.getType(imgType);
+					await this.importImageBlobs([blob]);
+					return;
+				}
+			}
+			new Notice("В буфере обмена нет картинки");
+		} catch {
+			new Notice("Нажми Ctrl+V, чтобы вставить скриншот из буфера");
 		}
 	}
 
-	private async addImageElementToScene(vaultPath: string, resourceUrl: string): Promise<void> {
+	private async ensureFolderExists(folderPath: string): Promise<void> {
+		let current = "";
+		for (const part of normalizePath(folderPath).split("/")) {
+			current = current ? `${current}/${part}` : part;
+			const found = this.app.vault.getAbstractFileByPath(current);
+			if (!found) {
+				await this.app.vault.createFolder(current);
+			} else if (!(found instanceof TFolder)) {
+				throw new Error(`Путь занят файлом: ${current}`);
+			}
+		}
+	}
+
+	private async saveImageBlobToVault(blob: Blob, originalName?: string): Promise<string> {
+		const extMap: Record<string, string> = {
+			"image/png": "png",
+			"image/jpeg": "jpg",
+			"image/webp": "webp",
+			"image/gif": "gif",
+			"image/svg+xml": "svg"
+		};
+		const fromName = originalName?.split(".").pop()?.toLowerCase() ?? "";
+		const ext = SCHEMA_IMAGE_EXTS.has(fromName) ? fromName : extMap[blob.type] || "png";
+		const suffix = Math.random().toString(36).slice(2, 6);
+		const fileName = `schema-${Date.now()}-${suffix}.${ext}`;
+		const targetPath = await this.app.fileManager.getAvailablePathForAttachment(fileName, this.file.path);
+		const slashIdx = targetPath.lastIndexOf("/");
+		if (slashIdx > 0) {
+			await this.ensureFolderExists(targetPath.slice(0, slashIdx));
+		}
+		const buf = await blob.arrayBuffer();
+		await this.app.vault.createBinary(targetPath, buf);
+		return targetPath;
+	}
+
+	private async importImageBlobs(blobs: readonly Blob[], dropWorld?: ScenePoint): Promise<void> {
+		const valid = blobs.filter((b) => {
+			if (b.type.startsWith("image/")) return true;
+			const name = "name" in b && typeof (b as File).name === "string" ? (b as File).name : "";
+			const ext = name.split(".").pop()?.toLowerCase() ?? "";
+			return SCHEMA_IMAGE_EXTS.has(ext);
+		});
+		if (valid.length === 0) {
+			new Notice("Поддерживаются только изображения (PNG, JPG, WebP, GIF, SVG)");
+			return;
+		}
+
+		try {
+			for (let i = 0; i < valid.length; i++) {
+				const blob = valid[i]!;
+				const origName = "name" in blob && typeof (blob as File).name === "string" ? (blob as File).name : undefined;
+				const targetPath = await this.saveImageBlobToVault(blob, origName);
+				const resUrl = this.app.vault.adapter.getResourcePath(targetPath);
+				const pos = dropWorld
+					? { x: dropWorld.x + i * 24, y: dropWorld.y + i * 24 }
+					: undefined;
+				await this.addImageElementToScene(targetPath, resUrl, pos);
+			}
+			new Notice(valid.length === 1 ? "Скриншот добавлен на холст" : `Добавлено скриншотов: ${valid.length}`);
+		} catch (err: unknown) {
+			new Notice("Не удалось добавить картинку: " + (err instanceof Error ? err.message : String(err)));
+		}
+	}
+
+	private async addImageElementToScene(
+		vaultPath: string,
+		resourceUrl: string,
+		worldPos?: ScenePoint
+	): Promise<void> {
 		const img = new this.win.Image();
 		await new Promise<void>((resolve) => {
 			img.onload = () => resolve();
@@ -494,8 +742,8 @@ private rebuildSlides(): void {
 		const h = Math.round(w / ratio);
 
 		const z = Math.max(0.1, this.scene.appState.zoom);
-		const cx = this.vpWidth / (2 * z) - this.scene.appState.scrollX;
-		const cy = this.vpHeight / (2 * z) - this.scene.appState.scrollY;
+		const cx = worldPos ? worldPos.x : this.vpWidth / (2 * z) - this.scene.appState.scrollX;
+		const cy = worldPos ? worldPos.y : this.vpHeight / (2 * z) - this.scene.appState.scrollY;
 
 		this.history.beginTransaction(this.scene.elements, this.selectedIds);
 		const el = createSceneElement("image", { x: cx - w / 2, y: cy - h / 2 }, this.scene.appState.currentStyle, this.getNextZIndex());
@@ -894,6 +1142,7 @@ ctx.strokeRect(el.x, el.y, el.width, el.height);
 
 		this.canvasEl.addEventListener("pointerdown", (e: PointerEvent) => {
 			if (this.textEditor.isOpen()) this.textEditor.close(true);
+			this.toggleImagePopover(false);
 			e.preventDefault();
 			this.canvasEl.setPointerCapture(e.pointerId);
 			const world = this.screenToWorld(e.clientX, e.clientY);
@@ -1307,6 +1556,7 @@ const cur = this.interaction;
 			this.snapGuides = [];
 			this.bindingHighlight = null;
 			this.eraserTrail = [];
+			this.updateEmptyCta();
 			this.updateCursor();
 			this.syncFloatAnimation();
 			this.scheduleRender();
@@ -1335,6 +1585,29 @@ const cur = this.interaction;
 			},
 			{ passive: false }
 		);
+
+		this.viewportEl.addEventListener("dragover", (e: DragEvent) => {
+			if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+			e.preventDefault();
+			if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+			this.viewportEl.addClass("is-drop-active");
+		});
+
+		this.viewportEl.addEventListener("dragleave", (e: DragEvent) => {
+			if (!this.viewportEl.contains(e.relatedTarget as Node | null)) {
+				this.viewportEl.removeClass("is-drop-active");
+			}
+		});
+
+		this.viewportEl.addEventListener("drop", (e: DragEvent) => {
+			this.viewportEl.removeClass("is-drop-active");
+			const files = Array.from(e.dataTransfer?.files ?? []);
+			if (files.length === 0) return;
+			e.preventDefault();
+			e.stopPropagation();
+			const dropWorld = this.screenToWorld(e.clientX, e.clientY);
+			void this.importImageBlobs(files, dropWorld);
+		});
 	}
 
 	private beginHandle(pointerId: number, world: ScenePoint, handle: HandleDescriptor): void {
@@ -1667,26 +1940,15 @@ this.pasteHandler = (e: ClipboardEvent) => {
 			if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
 
 			const items = Array.from(e.clipboardData?.items ?? []);
-			const imgItem = items.find((it) => it.kind === "file" && it.type.startsWith("image/"));
-			const file = imgItem?.getAsFile();
-			if (!file) return;
+			const files = items
+				.filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+				.map((it) => it.getAsFile())
+				.filter((f): f is File => f !== null);
+			if (files.length === 0) return;
 
 			e.preventDefault();
 			e.stopPropagation();
-			void (async () => {
-				try {
-					const folder = this.file.parent?.path ? `${this.file.parent.path}/` : "";
-					const fileName = `schema-${Date.now()}.png`;
-					const targetPath = `${folder}${fileName}`;
-					const buf = await file.arrayBuffer();
-					await this.app.vault.createBinary(targetPath, buf);
-					const resUrl = this.app.vault.adapter.getResourcePath(targetPath);
-					await this.addImageElementToScene(targetPath, resUrl);
-					new Notice(`Скриншот добавлен: ${fileName}`);
-				} catch (err: unknown) {
-					new Notice("Не удалось вставить картинку: " + (err instanceof Error ? err.message : String(err)));
-				}
-			})();
+			void this.importImageBlobs(files);
 		};
 
 		this.win.addEventListener("keydown", this.keyHandler);

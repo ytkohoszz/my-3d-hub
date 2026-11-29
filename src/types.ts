@@ -51,14 +51,14 @@ export const DEFAULT_SETTINGS: Hub3DSettings = {
 export const AREA_NAME = "3D";
 
 export const PRESET_PROGRAMS: string[] = [
-"Blender",
-"Substance Painter",
-"Gaea",
-"SpeedTree",
-"ZBrush",
-"Marmoset",
-"Unreal Engine",
-"Maya"
+	"Blender",
+	"Substance Painter",
+	"Gaea",
+	"SpeedTree",
+	"RealityScan",
+	"Photoshop",
+	"DaVinci Resolve",
+	"Audacity"
 ];
 
 export const PRESET_TOPICS: string[] = [
@@ -92,14 +92,14 @@ export const TOPIC_MAP: Record<string, string> = {
 };
 
 export const PROGRAM_COLORS: Record<string, string> = {
-"Blender": "#e5a158",
-"Substance Painter": "#d85b57",
-"Gaea": "#4aab80",
-"SpeedTree": "#69b5aa",
-"ZBrush": "#9c83e8",
-"Marmoset": "#599ed6",
-"Unreal Engine": "#5c8df6",
-"Maya": "#d69852"
+	"Blender": "#e5a158",
+	"Substance Painter": "#d85b57",
+	"Gaea": "#4aab80",
+	"SpeedTree": "#69b5aa",
+	"RealityScan": "#9c83e8",
+	"Photoshop": "#599ed6",
+	"DaVinci Resolve": "#5c8df6",
+	"Audacity": "#d69852"
 };
 
 export function getProgramColor(name: string): string {

@@ -413,7 +413,7 @@ const hasRound = display.some((e) => e.type === "rectangle" || e.type === "image
 				textSample.fontFamily,
 				[
 					{ value: "normal", title: "Обычный", label: "Аа" },
-					{ value: "hand", title: "Рукописный", label: "✍️" },
+					{ value: "hand", title: "Рукописный", icon: "pen-tool" },
 					{ value: "mono", title: "Моноширинный", label: "{}" }
 				],
 				(fontFamily) => {

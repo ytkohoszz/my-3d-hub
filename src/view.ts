@@ -87,9 +87,9 @@ class NoteSearchModal extends FuzzySuggestModal<Note3D> {
 		this.onInspect = actions.onInspect;
 		this.setPlaceholder("Поиск по 3D-заметкам, программам и темам…");
 		this.setInstructions([
-			{ command: "↵", purpose: "перейти на холсте" },
-			{ command: "Ctrl + клик", purpose: "открыть заметку" },
-			{ command: "Shift + клик", purpose: "открыть схему" }
+			{ command: "↵", purpose: "открыть холст схемы" },
+			{ command: "Shift + ↵", purpose: "показать на карте" },
+			{ command: "Ctrl + ↵", purpose: "открыть .md" }
 		]);
 	}
 
@@ -129,28 +129,28 @@ class NoteSearchModal extends FuzzySuggestModal<Note3D> {
 			this.onOpenNote(note, e.ctrlKey || e.metaKey);
 		});
 
-		const schemaBtn = actions.createEl("button", { type: "button", cls: "hub3d-search-act-btn" });
-		setIcon(schemaBtn, "network");
-		schemaBtn.title = "Открыть схему в инспекторе";
-		schemaBtn.addEventListener("mousedown", (e) => {
+		const jumpBtn = actions.createEl("button", { type: "button", cls: "hub3d-search-act-btn" });
+		setIcon(jumpBtn, "locate-fixed");
+		jumpBtn.title = "Показать на карте";
+		jumpBtn.addEventListener("mousedown", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 		});
-		schemaBtn.addEventListener("click", (e) => {
+		jumpBtn.addEventListener("click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 			this.close();
-			this.onInspect(note);
+			this.onJump(note);
 		});
 	}
 
 	public onChooseItem(item: Note3D, evt: MouseEvent | KeyboardEvent): void {
 		if (evt.shiftKey) {
-			this.onInspect(item);
+			this.onJump(item);
 		} else if (evt.ctrlKey || evt.metaKey) {
 			this.onOpenNote(item, false);
 		} else {
-			this.onJump(item);
+			this.onInspect(item);
 		}
 	}
 }
@@ -278,9 +278,12 @@ private popoverMode: ActivePopoverMode = "none";
 		container.addClass("hub3d-root");
 
 this.topIslandEl = container.createDiv({ cls: "hub3d-top-island" });
-		this.trashZoneEl = container.createDiv({ cls: "hub3d-trash-zone", text: "🗑" });
+		this.trashZoneEl = container.createDiv({ cls: "hub3d-trash-zone" });
+		setIcon(this.trashZoneEl, "trash-2");
 		this.trashZoneEl.title = "Перетащи сюда тему, папку или заметку для удаления";
-		this.outsideZoneEl = container.createDiv({ cls: "hub3d-outside-zone", text: "🌌 Вне тем" });
+		this.outsideZoneEl = container.createDiv({ cls: "hub3d-outside-zone" });
+		setIcon(this.outsideZoneEl.createSpan({ cls: "hub3d-style-btn-icon" }), "folder-output");
+		this.outsideZoneEl.createSpan({ text: "Вне тем" });
 		this.outsideZoneEl.title = "Перетащи сюда заметку, чтобы убрать её из всех тем и папок";
 		this.popoverEl = container.createDiv({ cls: "hub3d-dock-popover is-hidden" });
 		this.bottomDockEl = container.createDiv({ cls: "hub3d-bottom-dock" });
@@ -295,9 +298,6 @@ this.topIslandEl = container.createDiv({ cls: "hub3d-top-island" });
 				}
 				this.engine?.resetCamera();
 				this.renderAll();
-			},
-			onOpenNote: (note, newTab) => {
-				void this.app.workspace.openLinkText(note.path, "", newTab);
 			},
 			onInspectNote: (note) => {
 				this.openNodeInspector(note);
@@ -765,7 +765,10 @@ this.engine?.setData(
 				const existing = this.app.vault.getAbstractFileByPath(filePath);
 				if (existing) {
 					new Notice("Заметка с таким именем уже существует");
-					if (openAfter) void this.app.workspace.openLinkText(filePath, "", false);
+					if (openAfter && existing instanceof TFile) {
+						this.closePopover();
+						this.openInspectorForFile(existing);
+					}
 					return;
 				}
 
@@ -783,14 +786,6 @@ this.engine?.setData(
 					topicsYaml,
 					'источник: ""',
 					"---",
-					"",
-					`# ${rawTitle}`,
-					"",
-					"## Суть",
-					"",
-					"",
-					"## Пошагово / Ноды",
-					"",
 					""
 				].join("\n");
 
@@ -807,7 +802,7 @@ this.engine?.setData(
 				new Notice(`Создано: «${created.basename}»`);
 
 				if (openAfter) {
-					void this.app.workspace.openLinkText(created.path, "", false);
+					this.openInspectorForFile(created);
 				}
 			};
 
