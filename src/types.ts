@@ -30,6 +30,13 @@ export interface NoteStyle {
 	iconImage?: string;
 }
 
+export type BubbleImageFit = "logo" | "cover";
+
+export interface BubbleStyle {
+	iconImage?: string;
+	fit?: BubbleImageFit;
+}
+
 export interface Hub3DSettings {
 	targetFolder: string;
 	virtualTopics: VirtualTopicEntry[];
@@ -37,6 +44,7 @@ export interface Hub3DSettings {
 	bubbleLinks: BubbleLink[];
 	clusterNames: Record<string, string>; // Ключ: отсортированный через "|" список ID узлов кластера
 	noteStyles: Record<string, NoteStyle>;
+	bubbleStyles: Record<string, BubbleStyle>;
 }
 
 export const DEFAULT_SETTINGS: Hub3DSettings = {
@@ -45,7 +53,8 @@ export const DEFAULT_SETTINGS: Hub3DSettings = {
 	bubblePositions: {},
 	bubbleLinks: [],
 	clusterNames: {},
-	noteStyles: {}
+	noteStyles: {},
+	bubbleStyles: {}
 };
 
 export const AREA_NAME = "3D";

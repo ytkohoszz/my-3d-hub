@@ -6,7 +6,7 @@ interface FocusTrackerApi {
 import { BubbleCanvasEngine, BubbleNode, DropTargetInfo, NavLevel } from "./canvas";
 import { NoteSchemaOverlay } from "./inspector/canvasOverlay";
 import type Hub3DPlugin from "./main";
-import { AREA_NAME, Note3D, PRESET_PROGRAMS, PRESET_TOPICS, mapTopic, topicParts } from "./types";
+import { AREA_NAME, BubbleImageFit, Note3D, PRESET_PROGRAMS, PRESET_TOPICS, mapTopic, topicParts } from "./types";
 
 const ICON_IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "svg", "gif"]);
 const NOTE_STYLE_ICONS = ["🌲", "🌿", "📷", "💡", "🧊", "🌊", "🔥", "⚙️", "🎨", "✨"];
@@ -354,6 +354,9 @@ onMoveNoteToTopic: (note, targetTopicPath) => {
 			},
 			onStyleNote: (note, clientX, clientY) => {
 				this.openNoteStylePopover(note, clientX, clientY);
+			},
+			onStyleBubble: (node, clientX, clientY) => {
+				this.openBubbleStylePopover(node, clientX, clientY);
 			}
 		});
 this.engine.setDropZoneElements(this.trashZoneEl, this.outsideZoneEl, this.topIslandEl);
@@ -484,7 +487,8 @@ this.engine?.setData(
 			this.plugin.settings.bubblePositions,
 			this.plugin.settings.bubbleLinks,
 			this.plugin.settings.clusterNames,
-			this.plugin.settings.noteStyles || {}
+			this.plugin.settings.noteStyles || {},
+			this.plugin.settings.bubbleStyles || {}
 		);
 	}
 
@@ -1053,6 +1057,7 @@ private async moveNoteToTopic(note: Note3D, targetTopicPath: string): Promise<vo
 						return !(progMatch && pathMatch);
 					});
 					delete this.plugin.settings.bubblePositions[node.id];
+					delete this.plugin.settings.bubbleStyles[node.id];
 					await this.plugin.saveSettings();
 
 					// 2. Убираем этот путь темы из frontmatter всех заметок этой программы
@@ -1116,7 +1121,7 @@ private openNodeInspector(note: Note3D): void {
 		this.stylePopoverEl = null;
 	}
 
-	private async savePastedIconImage(note: Note3D, blob: Blob): Promise<string> {
+	private async savePastedIconImage(sourcePath: string, blob: Blob): Promise<string> {
 		const extMap: Record<string, string> = {
 			"image/png": "png",
 			"image/jpeg": "jpg",
@@ -1126,7 +1131,7 @@ private openNodeInspector(note: Note3D): void {
 		};
 		const ext = extMap[blob.type] || "png";
 		const fileName = `hub3d-icon-${Date.now()}.${ext}`;
-		const targetPath = await this.app.fileManager.getAvailablePathForAttachment(fileName, note.path);
+		const targetPath = await this.app.fileManager.getAvailablePathForAttachment(fileName, sourcePath);
 		const slashIdx = targetPath.lastIndexOf("/");
 		if (slashIdx > 0) {
 			await this.ensureFolderExists(targetPath.slice(0, slashIdx));
@@ -1245,7 +1250,7 @@ private openNodeInspector(note: Note3D): void {
 
 		const applyPastedBlob = async (blob: Blob) => {
 			try {
-				const savedPath = await this.savePastedIconImage(note, blob);
+				const savedPath = await this.savePastedIconImage(note.path, blob);
 				updateStyle({ iconImage: savedPath });
 				this.closeNoteStylePopover();
 				new Notice("Иконка вставлена из буфера");
@@ -1306,6 +1311,138 @@ private openNodeInspector(note: Note3D): void {
 		const rootRect = this.contentEl.getBoundingClientRect();
 		const popW = pop.offsetWidth || 248;
 		const popH = pop.offsetHeight || 156;
+		const left = Math.max(12, Math.min(rootRect.width - popW - 12, clientX - rootRect.left + 8));
+		const top = Math.max(12, Math.min(rootRect.height - popH - 12, clientY - rootRect.top - 12));
+		pop.style.left = `${Math.round(left)}px`;
+		pop.style.top = `${Math.round(top)}px`;
+
+		this.stylePasteHandler = (e: ClipboardEvent) => {
+			const items = Array.from(e.clipboardData?.items ?? []);
+			const imgItem = items.find((it) => it.kind === "file" && it.type.startsWith("image/"));
+			const file = imgItem?.getAsFile();
+			if (!file) return;
+			e.preventDefault();
+			e.stopPropagation();
+			void applyPastedBlob(file);
+		};
+		document.addEventListener("paste", this.stylePasteHandler, true);
+
+		this.styleOutsideHandler = (e: PointerEvent) => {
+			if (!this.stylePopoverEl?.contains(e.target as Node)) {
+				this.closeNoteStylePopover();
+			}
+		};
+		window.setTimeout(() => {
+			if (this.styleOutsideHandler) {
+				window.addEventListener("pointerdown", this.styleOutsideHandler, true);
+			}
+		}, 10);
+	}
+
+	private openBubbleStylePopover(node: BubbleNode, clientX: number, clientY: number): void {
+		this.closeNoteStylePopover();
+
+		const pop = this.contentEl.createDiv({ cls: "hub3d-note-style-popover" });
+		this.stylePopoverEl = pop;
+
+		const styles = this.plugin.settings.bubbleStyles;
+		let selectedFit: BubbleImageFit = styles[node.id]?.fit ?? "logo";
+
+		const updateStyle = (patch: { iconImage?: string; fit?: BubbleImageFit } | null) => {
+			if (patch === null) {
+				delete styles[node.id];
+			} else {
+				styles[node.id] = { ...(styles[node.id] || {}), ...patch };
+			}
+			void this.plugin.saveSettings();
+			this.renderAll();
+		};
+
+		pop.createDiv({ cls: "hub3d-pop-header hub3d-style-title", text: node.label });
+
+		const fitGrp = pop.createDiv({ cls: "hub3d-insp-seg-grp" });
+		const fitOpts: Array<{ value: BubbleImageFit; label: string; title: string }> = [
+			{ value: "logo", label: "Логотип", title: "Полупрозрачный знак по центру без обрезки" },
+			{ value: "cover", label: "Обложка", title: "Заполнить весь пузырь" }
+		];
+		for (const opt of fitOpts) {
+			const btn = fitGrp.createEl("button", {
+				type: "button",
+				cls: "hub3d-insp-seg-btn" + (opt.value === selectedFit ? " is-active" : ""),
+				text: opt.label
+			});
+			btn.title = opt.title;
+			btn.addEventListener("click", () => {
+				selectedFit = opt.value;
+				fitGrp.querySelectorAll(".hub3d-insp-seg-btn").forEach((el) => el.removeClass("is-active"));
+				btn.addClass("is-active");
+				if (styles[node.id]?.iconImage) {
+					updateStyle({ fit: selectedFit });
+				}
+			});
+		}
+
+		const applyPastedBlob = async (blob: Blob) => {
+			try {
+				const savedPath = await this.savePastedIconImage("", blob);
+				updateStyle({ iconImage: savedPath, fit: selectedFit });
+				this.closeNoteStylePopover();
+				new Notice("Логотип пузыря вставлен из буфера");
+			} catch (err: unknown) {
+				new Notice("Не удалось вставить картинку: " + (err instanceof Error ? err.message : String(err)));
+			}
+		};
+
+		const actions = pop.createDiv({ cls: "hub3d-style-actions" });
+
+		const imgBtn = actions.createEl("button", { cls: "hub3d-dock-btn hub3d-style-action-btn" });
+		setIcon(imgBtn.createSpan({ cls: "hub3d-style-btn-icon" }), "image");
+		imgBtn.createSpan({ text: "Картинка" });
+		imgBtn.title = "Выбрать из хранилища (или нажать Ctrl+V)";
+		imgBtn.addEventListener("click", () => {
+			this.closeNoteStylePopover();
+			new IconImagePickerModal(
+				this.app,
+				(file) => {
+					updateStyle({ iconImage: file.path, fit: selectedFit });
+				},
+				(blob) => {
+					void applyPastedBlob(blob);
+				}
+			).open();
+		});
+
+		const pasteBtn = actions.createEl("button", { cls: "hub3d-dock-btn hub3d-style-action-btn" });
+		setIcon(pasteBtn.createSpan({ cls: "hub3d-style-btn-icon" }), "clipboard-paste");
+		pasteBtn.createSpan({ text: "Вставить" });
+		pasteBtn.title = "Вставить картинку из буфера (Ctrl+V)";
+		pasteBtn.addEventListener("click", () => {
+			void (async () => {
+				try {
+					const blob = await this.readImageFromClipboard();
+					if (!blob) {
+						new Notice("В буфере обмена нет картинки");
+						return;
+					}
+					await applyPastedBlob(blob);
+				} catch {
+					new Notice("Нажми Ctrl+V, чтобы вставить картинку из буфера");
+				}
+			})();
+		});
+
+		const resetBtn = actions.createEl("button", { cls: "hub3d-dock-btn hub3d-style-reset-btn" });
+		setIcon(resetBtn, "rotate-ccw");
+		resetBtn.title = "Сбросить логотип";
+		resetBtn.setAttribute("aria-label", "Сбросить логотип");
+		resetBtn.addEventListener("click", () => {
+			updateStyle(null);
+			this.closeNoteStylePopover();
+		});
+
+		const rootRect = this.contentEl.getBoundingClientRect();
+		const popW = pop.offsetWidth || 248;
+		const popH = pop.offsetHeight || 118;
 		const left = Math.max(12, Math.min(rootRect.width - popW - 12, clientX - rootRect.left + 8));
 		const top = Math.max(12, Math.min(rootRect.height - popH - 12, clientY - rootRect.top - 12));
 		pop.style.left = `${Math.round(left)}px`;

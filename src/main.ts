@@ -121,6 +121,8 @@ public async activateView(): Promise<void> {
 	public async loadSettings(): Promise<void> {
 		const loaded = await this.loadData();
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+		this.settings.noteStyles = this.settings.noteStyles || {};
+		this.settings.bubbleStyles = this.settings.bubbleStyles || {};
 	}
 
 	public remapNotePath(oldPath: string, newPath: string): boolean {
@@ -224,6 +226,12 @@ public async activateView(): Promise<void> {
 				changed = true;
 			}
 		}
+		for (const style of Object.values(this.settings.bubbleStyles)) {
+			if (style.iconImage === oldPath) {
+				style.iconImage = newPath;
+				changed = true;
+			}
+		}
 		return changed;
 	}
 
@@ -234,6 +242,12 @@ public async activateView(): Promise<void> {
 			if (style.iconImage === path) {
 				delete style.iconImage;
 				if (!style.icon) delete this.settings.noteStyles[notePath];
+				changed = true;
+			}
+		}
+		for (const [bubbleId, style] of Object.entries(this.settings.bubbleStyles)) {
+			if (style.iconImage === path) {
+				delete this.settings.bubbleStyles[bubbleId];
 				changed = true;
 			}
 		}

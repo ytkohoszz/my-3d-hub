@@ -1,4 +1,4 @@
-import { BubbleLink, Note3D, NoteStyle, VirtualTopicEntry, getProgramColor, getTopicAccentColor, topicParts } from "./types";
+import { BubbleLink, BubbleStyle, Note3D, NoteStyle, VirtualTopicEntry, getProgramColor, getTopicAccentColor, topicParts } from "./types";
 
 export interface NavLevel {
 	program: string | null;
@@ -58,6 +58,7 @@ export interface CanvasCallbacks {
 onDropToTrash: (node: BubbleNode) => void;
 	onMoveNoteToTopic: (note: Note3D, targetTopicPath: string) => void;
 	onStyleNote: (note: Note3D, clientX: number, clientY: number) => void;
+	onStyleBubble: (node: BubbleNode, clientX: number, clientY: number) => void;
 }
 
 export class BubbleCanvasEngine {
@@ -72,6 +73,7 @@ private clusterNames: Record<string, string> = {};
 	private clusters: ClusterGroup[] = [];
 	private savedPositions: Record<string, { x: number; y: number }> = {};
 	private noteStyles: Record<string, NoteStyle> = {};
+	private bubbleStyles: Record<string, BubbleStyle> = {};
 	private resolveResourcePath?: (vaultPath: string) => string;
 	private iconImages = new Map<string, HTMLImageElement>();
 
@@ -325,12 +327,14 @@ public setResourcePathResolver(resolver: (vaultPath: string) => string): void {
 		savedPositions: Record<string, { x: number; y: number }>,
 		links: BubbleLink[],
 		clusterNames: Record<string, string>,
-		noteStyles: Record<string, NoteStyle> = {}
+		noteStyles: Record<string, NoteStyle> = {},
+		bubbleStyles: Record<string, BubbleStyle> = {}
 	): void {
 this.savedPositions = savedPositions;
 		this.links = links;
 		this.clusterNames = clusterNames;
 		this.noteStyles = noteStyles;
+		this.bubbleStyles = bubbleStyles;
 		this.bubbleTextCache.clear();
 		this.cardLayoutCache.clear();
 		const nextNodes: BubbleNode[] = [];
@@ -1135,14 +1139,12 @@ private getLinkPoints(a: BubbleNode, b: BubbleNode, _seed: number): Array<{ x: n
 			const world = this.screenToWorld(sx, sy);
 
 			if (this.dragMode === "link" && this.linkSourceNode) {
-				if (
-					movedDist < 7 &&
-					elapsed < 450 &&
-					e.button === 2 &&
-					this.linkSourceNode.kind === "note" &&
-					this.linkSourceNode.note
-				) {
-					this.callbacks.onStyleNote(this.linkSourceNode.note, e.clientX, e.clientY);
+				if (movedDist < 7 && elapsed < 450 && e.button === 2) {
+					if (this.linkSourceNode.kind === "note" && this.linkSourceNode.note) {
+						this.callbacks.onStyleNote(this.linkSourceNode.note, e.clientX, e.clientY);
+					} else {
+						this.callbacks.onStyleBubble(this.linkSourceNode, e.clientX, e.clientY);
+					}
 				} else {
 					const targetNode = this.hitTest(world.x, world.y);
 					if (targetNode && targetNode.id !== this.linkSourceNode.id) {
@@ -1437,6 +1439,9 @@ private drawBubble(ctx: CanvasRenderingContext2D, node: BubbleNode): void {
 		const isDropCatch = this.dropHoverBubble === node;
 		const isHover = this.hoveredNode === node || this.draggedNode === node || isPendingSource || isDropCatch;
 		const r = node.radius;
+		const bStyle = this.bubbleStyles[node.id];
+		const logoImg = bStyle?.iconImage ? this.getCachedIconImage(bStyle.iconImage) : null;
+		const hasLogoImg = Boolean(logoImg && logoImg.complete && logoImg.naturalWidth > 0);
 
 		ctx.save();
 		if (isHover || isDropCatch) {
@@ -1454,6 +1459,36 @@ private drawBubble(ctx: CanvasRenderingContext2D, node: BubbleNode): void {
 		ctx.fillStyle = isHover ? this.themeColors.surfaceHover : this.themeColors.surface;
 		ctx.fill();
 
+		if (hasLogoImg && logoImg) {
+			ctx.save();
+			ctx.beginPath();
+			ctx.arc(node.x, node.y, Math.max(1, r - 0.5), 0, Math.PI * 2);
+			ctx.clip();
+
+			const iw = logoImg.naturalWidth;
+			const ih = logoImg.naturalHeight;
+			const fit = bStyle?.fit ?? "logo";
+
+			if (fit === "cover") {
+				const diam = r * 2;
+				const scale = Math.max(diam / iw, diam / ih);
+				const dw = iw * scale;
+				const dh = ih * scale;
+				ctx.globalAlpha = isHover ? 0.34 : 0.24;
+				ctx.drawImage(logoImg, node.x - dw / 2, node.y - dh / 2, dw, dh);
+			} else {
+				const maxBox = r * 1.28;
+				const scale = Math.min(maxBox / iw, maxBox / ih);
+				const dw = iw * scale;
+				const dh = ih * scale;
+				ctx.globalAlpha = isHover ? 0.30 : 0.18;
+				ctx.drawImage(logoImg, node.x - dw / 2, node.y - dh / 2, dw, dh);
+			}
+			ctx.restore();
+		}
+
+		ctx.beginPath();
+		ctx.arc(node.x, node.y, r, 0, Math.PI * 2);
 		ctx.lineWidth = isDropCatch ? 2 : isPendingSource ? 2 : isHover ? 1.4 : 1;
 		ctx.strokeStyle = isDropCatch
 			? this.themeColors.green
@@ -1482,7 +1517,7 @@ private drawBubble(ctx: CanvasRenderingContext2D, node: BubbleNode): void {
 			ctx.restore();
 		}
 
-		const hasGlyph = this.drawBubbleGlyph(ctx, node, r, isHover);
+		const hasGlyph = hasLogoImg ? false : this.drawBubbleGlyph(ctx, node, r, isHover);
 
 		let layout = this.bubbleTextCache.get(node.id);
 		if (!layout) {
@@ -1514,6 +1549,10 @@ private drawBubble(ctx: CanvasRenderingContext2D, node: BubbleNode): void {
 		ctx.save();
 		ctx.textAlign = "center";
 		ctx.textBaseline = "middle";
+		if (hasLogoImg) {
+			ctx.shadowColor = isHover ? this.themeColors.surfaceHover : this.themeColors.surface;
+			ctx.shadowBlur = 8;
+		}
 		ctx.font = `600 ${layout.fontSize}px ${this.uiFontFamily}`;
 		ctx.fillStyle = this.themeColors.textNormal;
 		for (let i = 0; i < layout.lines.length; i++) {

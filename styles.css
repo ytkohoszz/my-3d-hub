@@ -1002,6 +1002,12 @@
 	gap: 10px;
 }
 
+.hub3d-style-title {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .hub3d-style-rename-row {
 	display: flex;
 	align-items: center;
