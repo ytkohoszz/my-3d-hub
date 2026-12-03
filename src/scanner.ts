@@ -130,7 +130,7 @@ return true;
 }
 }
 if (fm["шаблон"] === true) return true;
-if (String(fm["тип"] || "").toLowerCase() === "шаблон") return true;
+if ((typeof fm["тип"] === "string" ? fm["тип"] : "").toLowerCase() === "шаблон") return true;
 
 const tags = this.toList(fm["tags"]).map((t) => t.replace(/^#/, "").toLowerCase());
 return tags.includes("template") || tags.includes("шаблон");

@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, Hub3DSettings } from "./types";
 import { Hub3DView, VIEW_TYPE_3D_HUB } from "./view";
 
 export default class Hub3DPlugin extends Plugin {
-	public settings: Hub3DSettings = { ...DEFAULT_SETTINGS };
+	public settings: Hub3DSettings = structuredClone(DEFAULT_SETTINGS);
 	public scanner!: Vault3DScanner;
 	private refreshTimer: number | null = null;
 
@@ -92,7 +92,7 @@ public async activateView(): Promise<void> {
 			leaf = workspace.getLeaf("tab");
 			await leaf.setViewState({ type: VIEW_TYPE_3D_HUB, active: true });
 		}
-		workspace.revealLeaf(leaf);
+		await workspace.revealLeaf(leaf);
 	}
 
 	public async openInspector(options: { file: TFile }): Promise<void> {
@@ -119,8 +119,14 @@ public async activateView(): Promise<void> {
 	}
 
 	public async loadSettings(): Promise<void> {
-		const loaded = await this.loadData();
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+		const loaded = ((await this.loadData()) ?? {}) as Partial<Hub3DSettings>;
+		// Deep-copy defaults so mutations never leak into DEFAULT_SETTINGS
+		const defaults = structuredClone(DEFAULT_SETTINGS);
+		this.settings = Object.assign(defaults, loaded);
+		this.settings.virtualTopics = this.settings.virtualTopics || [];
+		this.settings.bubblePositions = this.settings.bubblePositions || {};
+		this.settings.bubbleLinks = this.settings.bubbleLinks || [];
+		this.settings.clusterNames = this.settings.clusterNames || {};
 		this.settings.noteStyles = this.settings.noteStyles || {};
 		this.settings.bubbleStyles = this.settings.bubbleStyles || {};
 	}

@@ -1,8 +1,8 @@
 {
     "id":  "my-3d-hub",
     "name":  "3D Spatial Hub",
-    "version":  "0.3.9",
-    "minAppVersion":  "1.5.0",
+    "version":  "0.3.10",
+    "minAppVersion":  "1.7.2",
     "description":  "Интерактивный холст плавающих пузырей для базы знаний по 3D-графике и приёмам.",
     "author":  "ytkohoszz",
     "isDesktopOnly":  true

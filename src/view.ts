@@ -28,7 +28,7 @@ class IconImagePickerModal extends FuzzySuggestModal<TFile> {
 	}
 
 	public onOpen(): void {
-		super.onOpen();
+		void super.onOpen();
 		if (this.onPasteImage) {
 			this.pasteHandler = (e: ClipboardEvent) => {
 				const items = Array.from(e.clipboardData?.items ?? []);
@@ -759,6 +759,7 @@ this.engine?.setData(
 					new Notice("Введи название заметки");
 					return;
 				}
+				// eslint-disable-next-line no-control-regex
 				if (/[\\/:*?"<>|\x00-\x1f]/.test(rawTitle)) {
 					new Notice('В названии нельзя использовать \\ / : * ? " < > |');
 					return;
@@ -1163,6 +1164,7 @@ private openNodeInspector(note: Note3D): void {
 			this.closeNoteStylePopover();
 			return;
 		}
+		// eslint-disable-next-line no-control-regex
 		if (/[\\/:*?"<>|\x00-\x1f]/.test(nextTitle)) {
 			new Notice('В названии нельзя использовать \\ / : * ? " < > |');
 			return;
