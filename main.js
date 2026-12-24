@@ -259,6 +259,39 @@ var Vault3DScanner = class {
 // src/view.ts
 var import_obsidian4 = require("obsidian");
 
+// ../packages/ecosystem-core/src/bus.ts
+function getGlobalEcosystemRuntime() {
+  const g = globalThis;
+  if (!g.__myEcosystemCore) {
+    g.__myEcosystemCore = {
+      version: 1,
+      writeQueues: /* @__PURE__ */ new Map(),
+      quarantinedPaths: /* @__PURE__ */ new Map(),
+      subscribers: /* @__PURE__ */ new Set(),
+      recentEvents: []
+    };
+  }
+  return g.__myEcosystemCore;
+}
+function subscribeEcosystemEvents(handler, filterTypes) {
+  const runtime = getGlobalEcosystemRuntime();
+  const allowed = filterTypes && filterTypes.length > 0 ? new Set(filterTypes) : null;
+  const wrapped = (ev) => {
+    if (allowed && !allowed.has(ev.type)) return;
+    handler(ev);
+  };
+  runtime.subscribers.add(wrapped);
+  return () => {
+    runtime.subscribers.delete(wrapped);
+  };
+}
+
+// ../packages/ecosystem-core/src/write-coordinator.ts
+function normalizeVaultPath(rawPath) {
+  const replaced = String(rawPath || "").replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/+|\/+$/g, "");
+  return replaced || "/";
+}
+
 // ../packages/ecosystem-core/src/space-router.ts
 var ECOSYSTEM_SPACES = [
   {
@@ -514,6 +547,155 @@ var NAV_BRIDGE_KEY = "__myEcosystemNav";
 function getGlobalEcosystemNavBridge() {
   const g = globalThis;
   return g[NAV_BRIDGE_KEY] ?? null;
+}
+
+// ../packages/ecosystem-core/src/symbiosis.ts
+function shiftDateISOPure(baseISO, deltaDays) {
+  const parts = baseISO.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return baseISO;
+  const dt = new Date(Date.UTC(parts[0], (parts[1] || 1) - 1, parts[2] || 1, 12, 0, 0));
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(dt.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+function normalizeProjectKey(raw) {
+  return raw.trim().replace(/\s+/g, " ").toLowerCase();
+}
+function formatCompactFocusMinutesPure(minutes) {
+  const safe = Math.max(0, Math.round(minutes || 0));
+  if (safe <= 0) return "0\u043C";
+  if (safe < 60) return `${safe}\u043C`;
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return m > 0 ? `${h}\u0447 ${m}\u043C` : `${h}\u0447`;
+}
+function aggregateFocusMinutesByProjectPure(snapshots, todayISO, activeSession, nowMs = Date.now()) {
+  const weekCutoffISO = shiftDateISOPure(todayISO, -6);
+  const byNormKey = {};
+  const ensureSlot = (normKey) => {
+    let slot = byNormKey[normKey];
+    if (!slot) {
+      slot = {
+        todayMinutes: 0,
+        weekMinutes: 0,
+        totalMinutes: 0,
+        isRunningNow: false
+      };
+      byNormKey[normKey] = slot;
+    }
+    return slot;
+  };
+  for (const snap of snapshots) {
+    if (!snap || !/^\d{4}-\d{2}-\d{2}$/.test(snap.dateISO)) continue;
+    const isToday = snap.dateISO === todayISO;
+    const isInWeek = snap.dateISO >= weekCutoffISO && snap.dateISO <= todayISO;
+    for (const [rawProj, rawMins] of Object.entries(snap.focusByGoal || {})) {
+      const key = normalizeProjectKey(rawProj);
+      const mins = Math.round(Number(rawMins) || 0);
+      if (!key || mins <= 0) continue;
+      const slot = ensureSlot(key);
+      slot.totalMinutes += mins;
+      if (isInWeek) slot.weekMinutes += mins;
+      if (isToday) slot.todayMinutes += mins;
+    }
+  }
+  if (activeSession?.isRunning && activeSession.project?.trim()) {
+    const activeKey = normalizeProjectKey(activeSession.project);
+    if (activeKey) {
+      const slot = ensureSlot(activeKey);
+      slot.isRunningNow = true;
+      if (activeSession.startAt > 0 && nowMs >= activeSession.startAt) {
+        const liveMin = Math.max(1, Math.floor((nowMs - activeSession.startAt) / 6e4));
+        slot.todayMinutes += liveMin;
+        slot.weekMinutes += liveMin;
+        slot.totalMinutes += liveMin;
+      }
+    }
+  }
+  return byNormKey;
+}
+function lookupProjectFocusPure(aggregatesByNormKey, projectName) {
+  const target = normalizeProjectKey(projectName);
+  const empty = {
+    todayMinutes: 0,
+    weekMinutes: 0,
+    totalMinutes: 0,
+    isRunningNow: false
+  };
+  if (!target) return empty;
+  const branchPrefixSlash = `${target} / `;
+  const branchPrefixColon = `${target}: `;
+  let todayMinutes = 0;
+  let weekMinutes = 0;
+  let totalMinutes = 0;
+  let isRunningNow = false;
+  for (const [key, agg] of Object.entries(aggregatesByNormKey)) {
+    if (key === target || key.startsWith(branchPrefixSlash) || key.startsWith(branchPrefixColon)) {
+      todayMinutes += agg.todayMinutes;
+      weekMinutes += agg.weekMinutes;
+      totalMinutes += agg.totalMinutes;
+      if (agg.isRunningNow) isRunningNow = true;
+    }
+  }
+  return { todayMinutes, weekMinutes, totalMinutes, isRunningNow };
+}
+function extractDateISOFromDailyFile(file, fm) {
+  const rawDate = fm?.["\u0434\u0430\u0442\u0430"];
+  if (rawDate !== void 0 && rawDate !== null) {
+    const str = String(rawDate).trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(file.basename)) return file.basename;
+  return "";
+}
+function readGlobalActiveFocusSession() {
+  try {
+    const g = globalThis;
+    const s = g.__myFocusTracker?.session;
+    if (!s || typeof s !== "object") return null;
+    return {
+      isRunning: Boolean(s.isRunning),
+      project: typeof s.project === "string" ? s.project : "",
+      startAt: typeof s.startAt === "number" ? s.startAt : 0
+    };
+  } catch {
+    return null;
+  }
+}
+function readVaultProjectFocusSummary(app, projectName, todayISO, diaryFolder = "\u0415\u0436\u0435\u0434\u043D\u0435\u0432\u043D\u0438\u043A") {
+  const cleanRoot = normalizeVaultPath(diaryFolder).replace(/\/+$/, "");
+  const prefix = `${cleanRoot}/`;
+  const byDate = /* @__PURE__ */ new Map();
+  for (const file of app.vault.getMarkdownFiles()) {
+    const norm = normalizeVaultPath(file.path);
+    if (!norm.startsWith(prefix)) continue;
+    const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+    if (!fm) continue;
+    const dateISO = extractDateISOFromDailyFile(file, fm);
+    if (!dateISO) continue;
+    const rawMap = fm["\u0444\u043E\u043A\u0443\u0441_\u043F\u043E_\u0446\u0435\u043B\u044F\u043C"];
+    if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) continue;
+    const prev = byDate.get(dateISO);
+    if (prev && prev.mtime > (file.stat?.mtime ?? 0)) continue;
+    const cleanMap = {};
+    for (const [k, v] of Object.entries(rawMap)) {
+      const n = Math.round(Number(v) || 0);
+      if (k.trim() && n > 0) cleanMap[k.trim()] = n;
+    }
+    byDate.set(dateISO, { mtime: file.stat?.mtime ?? 0, focusByGoal: cleanMap });
+  }
+  const snapshots = [];
+  for (const [dateISO, val] of byDate.entries()) {
+    snapshots.push({ dateISO, focusByGoal: val.focusByGoal });
+  }
+  const aggregates = aggregateFocusMinutesByProjectPure(
+    snapshots,
+    todayISO,
+    readGlobalActiveFocusSession()
+  );
+  return lookupProjectFocusPure(aggregates, projectName);
 }
 
 // src/canvas.ts
@@ -6164,6 +6346,7 @@ var Hub3DView = class _Hub3DView extends import_obsidian4.ItemView {
     this.inspectorOverlay = null;
     this.stylePopoverEl = null;
     this.dirtyRefresh = false;
+    this.unsubscribeEcosystem = null;
     this.plugin = plugin;
   }
   getViewType() {
@@ -6297,9 +6480,18 @@ var Hub3DView = class _Hub3DView extends import_obsidian4.ItemView {
     this.registerEvent(
       this.app.workspace.on("layout-change", () => this.flushPendingRefresh())
     );
+    this.unsubscribeEcosystem = subscribeEcosystemEvents((ev) => {
+      if (ev.type === "focus:logged" || ev.type === "daily:updated") {
+        this.renderTopIsland();
+      }
+    });
     this.refresh();
   }
   async onClose() {
+    if (this.unsubscribeEcosystem) {
+      this.unsubscribeEcosystem();
+      this.unsubscribeEcosystem = null;
+    }
     this.closeNoteStylePopover();
     this.inspectorOverlay?.destroy();
     this.inspectorOverlay = null;
@@ -6806,12 +6998,32 @@ var Hub3DView = class _Hub3DView extends import_obsidian4.ItemView {
     searchBtn.setAttribute("aria-label", "\u0411\u044B\u0441\u0442\u0440\u044B\u0439 \u043F\u043E\u0438\u0441\u043A 3D-\u0437\u0430\u043C\u0435\u0442\u043A\u0438");
     searchBtn.addEventListener("click", () => this.openNoteSearch());
     const focusProject = this.getFocusProjectName();
+    const now = /* @__PURE__ */ new Date();
+    const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const focusSummary = readVaultProjectFocusSummary(this.app, focusProject, todayISO);
+    const hasFocusTime = focusSummary.todayMinutes > 0 || focusSummary.weekMinutes > 0;
     const focusBtn = this.topIslandEl.createEl("button", {
-      cls: "hub3d-crumb-btn hub3d-crumb-icon-btn"
+      cls: "hub3d-crumb-btn" + (hasFocusTime ? " hub3d-focus-pill-btn" : " hub3d-crumb-icon-btn") + (focusSummary.isRunningNow ? " is-current" : "")
     });
-    (0, import_obsidian4.setIcon)(focusBtn, "timer");
-    focusBtn.title = `\u0424\u043E\u043A\u0443\u0441: ${focusProject}`;
-    focusBtn.setAttribute("aria-label", `\u0424\u043E\u043A\u0443\u0441: ${focusProject}`);
+    const focusIconSpan = focusBtn.createSpan({ cls: "hub3d-focus-ico" });
+    (0, import_obsidian4.setIcon)(focusIconSpan, "timer");
+    if (hasFocusTime) {
+      const labelMin = focusSummary.todayMinutes > 0 ? formatCompactFocusMinutesPure(focusSummary.todayMinutes) : formatCompactFocusMinutesPure(focusSummary.weekMinutes);
+      focusBtn.createSpan({
+        cls: "hub3d-focus-time",
+        text: labelMin
+      });
+    }
+    const tipParts = [`\u0424\u043E\u043A\u0443\u0441: ${focusProject}`];
+    if (focusSummary.todayMinutes > 0) {
+      tipParts.push(`\u0441\u0435\u0433\u043E\u0434\u043D\u044F ${formatCompactFocusMinutesPure(focusSummary.todayMinutes)}`);
+    }
+    if (focusSummary.weekMinutes > 0) {
+      tipParts.push(`7 \u0434\u043D. ${formatCompactFocusMinutesPure(focusSummary.weekMinutes)}`);
+    }
+    const focusTitle = tipParts.join(" \xB7 ");
+    focusBtn.title = focusTitle;
+    focusBtn.setAttribute("aria-label", focusTitle);
     focusBtn.addEventListener("click", () => this.openFocusTracker());
     const isLinkOn = this.engine?.isLinkMode() ?? false;
     const linkBtn = this.topIslandEl.createEl("button", {

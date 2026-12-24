@@ -127,6 +127,30 @@
 	height: 14px;
 }
 
+.hub3d-root button.hub3d-focus-pill-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0 8px;
+	font-variant-numeric: tabular-nums;
+}
+
+.hub3d-focus-ico {
+	display: inline-flex;
+	align-items: center;
+}
+
+.hub3d-focus-ico svg.svg-icon {
+	width: 14px;
+	height: 14px;
+}
+
+.hub3d-focus-time {
+	font-size: 0.76em;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
 .hub3d-crumb-meta {
 	flex-shrink: 0;
 	margin-left: 4px;
