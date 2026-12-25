@@ -262,16 +262,34 @@ var import_obsidian4 = require("obsidian");
 // ../packages/ecosystem-core/src/bus.ts
 function getGlobalEcosystemRuntime() {
   const g = globalThis;
-  if (!g.__myEcosystemCore) {
-    g.__myEcosystemCore = {
-      version: 1,
+  const existing = g.__myEcosystemCore;
+  if (!existing || typeof existing !== "object") {
+    const fresh = {
+      version: 2,
       writeQueues: /* @__PURE__ */ new Map(),
       quarantinedPaths: /* @__PURE__ */ new Map(),
       subscribers: /* @__PURE__ */ new Set(),
       recentEvents: []
     };
+    g.__myEcosystemCore = fresh;
+    return fresh;
   }
-  return g.__myEcosystemCore;
+  if (typeof existing.version !== "number") {
+    existing.version = 2;
+  }
+  if (!(existing.writeQueues instanceof Map)) {
+    existing.writeQueues = /* @__PURE__ */ new Map();
+  }
+  if (!(existing.quarantinedPaths instanceof Map)) {
+    existing.quarantinedPaths = /* @__PURE__ */ new Map();
+  }
+  if (!(existing.subscribers instanceof Set)) {
+    existing.subscribers = /* @__PURE__ */ new Set();
+  }
+  if (!Array.isArray(existing.recentEvents)) {
+    existing.recentEvents = [];
+  }
+  return existing;
 }
 function subscribeEcosystemEvents(handler, filterTypes) {
   const runtime = getGlobalEcosystemRuntime();
@@ -381,12 +399,12 @@ var ECOSYSTEM_SPACES = [
     id: "media-hub",
     title: "\u041C\u0435\u0434\u0438\u0430\u0442\u0435\u043A\u0430",
     shortTitle: "\u041C\u0435\u0434\u0438\u0430\u0442\u0435\u043A\u0430",
-    subtitle: "\u0424\u0438\u043B\u044C\u043C\u044B, \u0441\u0435\u0440\u0438\u0430\u043B\u044B, \u0438\u0433\u0440\u044B, \u0434\u043D\u0435\u0432\u043D\u0438\u043A \u0432\u043F\u0435\u0447\u0430\u0442\u043B\u0435\u043D\u0438\u0439 \u0438 \u0441\u043F\u0438\u0441\u043A\u0438",
+    subtitle: "\u0424\u0438\u043B\u044C\u043C\u044B, \u0441\u0435\u0440\u0438\u0430\u043B\u044B, \u0438\u0433\u0440\u044B, \u043A\u043D\u0438\u0433\u0438, \u0434\u043D\u0435\u0432\u043D\u0438\u043A \u0432\u043F\u0435\u0447\u0430\u0442\u043B\u0435\u043D\u0438\u0439 \u0438 \u0441\u043F\u0438\u0441\u043A\u0438",
     icon: "clapperboard",
     kind: "plugin-view",
     viewType: "my-media-hub-view",
     pluginId: "my-media-hub",
-    keywords: ["\u043C\u0435\u0434\u0438\u0430\u0442\u0435\u043A\u0430", "\u0444\u0438\u043B\u044C\u043C\u044B", "\u043A\u0438\u043D\u043E", "\u0441\u0435\u0440\u0438\u0430\u043B\u044B", "\u0438\u0433\u0440\u044B", "media", "letterboxd"],
+    keywords: ["\u043C\u0435\u0434\u0438\u0430\u0442\u0435\u043A\u0430", "\u0444\u0438\u043B\u044C\u043C\u044B", "\u043A\u0438\u043D\u043E", "\u0441\u0435\u0440\u0438\u0430\u043B\u044B", "\u0438\u0433\u0440\u044B", "\u043A\u043D\u0438\u0433\u0438", "media", "letterboxd"],
     showInTopBar: true
   },
   {
@@ -435,6 +453,18 @@ var ECOSYSTEM_SPACES = [
     viewType: "my-grammar-trainer-view",
     pluginId: "my-grammar-trainer",
     keywords: ["\u0433\u0440\u0430\u043C\u043C\u0430\u0442\u0438\u043A\u0430", "\u043F\u0440\u0430\u0432\u0438\u043B\u0430", "\u0443\u043F\u0440\u0430\u0436\u043D\u0435\u043D\u0438\u044F", "grammar"],
+    showInTopBar: false
+  },
+  {
+    id: "correlation-analytics",
+    title: "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430 \u0441\u0432\u044F\u0437\u0435\u0439",
+    shortTitle: "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430",
+    subtitle: "\u0422\u0438\u0445\u0438\u0439 \u0438\u043D\u0442\u0435\u043B\u043B\u0435\u043A\u0442 2.0: \u043A\u043E\u0440\u0440\u0435\u043B\u044F\u0446\u0438\u0438 \u043F\u0440\u0438\u0432\u044B\u0447\u0435\u043A, \u0441\u043D\u0430, \u0446\u0435\u043D\u043D\u043E\u0441\u0442\u0435\u0439 \u0438 \u0440\u0435\u043A\u043E\u0440\u0434\u043E\u0432 (p < 0,05)",
+    icon: "trending-up",
+    kind: "plugin-view",
+    viewType: "my-correlation-analytics-view",
+    pluginId: "my-correlation-analytics",
+    keywords: ["\u0430\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430", "\u043A\u043E\u0440\u0440\u0435\u043B\u044F\u0446\u0438\u0438", "\u0441\u0432\u044F\u0437\u0438", "\u0438\u043D\u0441\u0430\u0439\u0442\u044B", "\u0440\u0435\u043A\u043E\u0440\u0434\u044B", "\u0441\u043F\u0438\u0440\u043C\u0435\u043D", "analytics"],
     showInTopBar: false
   }
 ];
@@ -537,6 +567,16 @@ async function openEcosystemSpace(app, spaceId, opts) {
     const pl = plugins["my-grammar-trainer"];
     if (typeof pl?.openTrainer === "function") {
       await pl.openTrainer("focus");
+      return true;
+    }
+    return false;
+  }
+  if (spaceId === "correlation-analytics") {
+    const hook = win["__myCorrelationAnalytics"];
+    const pl = plugins["my-correlation-analytics"];
+    const fn = hook?.openAnalyticsView ?? pl?.openAnalyticsView;
+    if (typeof fn === "function") {
+      await fn({ days: 30, tab: "overview" });
       return true;
     }
     return false;
